@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Schul-Monitor FINAL</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        :root { --main: #007bff; --success: #28a745; --danger: #dc3545; --bg: #f8f9fa; }
+        body { font-family: sans-serif; background: var(--bg); margin: 0; padding: 15px; text-align: center; }
+        .card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); max-width: 400px; margin: 15px auto; }
+        input { width: 90%; padding: 12px; margin: 10px 0; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; }
+        button { background: var(--main); color: white; border: none; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold; width: 90%; }
+        #status { font-size: 0.8em; font-weight: bold; margin-bottom: 10px; color: red; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; text-align: left; }
+        .st-card { background: white; padding: 15px; border-radius: 10px; border-left: 8px solid var(--success); position: relative; }
+        .away { border-left-color: var(--danger); background: #fff5f5; animation: blink 1s infinite; }
+        @keyframes blink { 50% { opacity: 0.7; } }
+    </style>
+</head>
+<body>
+
+    <div id="status">🔴 Nicht verbunden</div>
+
+    <div id="login-view" class="card">
+        <h2>🏫 Monitor</h2>
+        <input type="text" id="code-in" placeholder="Code oder 'Schule1'">
+        <button onclick="check()">Start</button>
+    </div>
+
+    <div id="name-view" class="card" style="display:none;">
+        <input type="text" id="name-in" placeholder="Dein Name">
+        <button onclick="join()">Beitreten</button>
+    </div>
+
+    <div id="student-view" style="display:none;" class="card">
+        <h2 style="color:var(--success);">✓ Aktiv</h2>
+        <input type="text" id="app-in" placeholder="App?" oninput="send()">
+        <input type="text" id="work-in" placeholder="Was machst du?" oninput="send()">
+    </div>
+
+    <div id="teacher-view" style="display:none;">
+        <div class="card"><h1>Lobby: <span id="display-code"></span></h1><div id="qrcode"></div></div>
+        <div id="grid" class="grid"></div>
+    </div>
+
+    <script>
+        let role = '', lobby = '', myName = '', myId = 'ID-'+Math.random().toString(36).substr(2,4), students = {};
+        
+        // WECHSEL ZU HIVEMQ (Port 443 ist Standard-Web-Port, wird selten blockiert)
+        const client = mqtt.connect('wss://broker.hivemq.com:8000/mqtt');
+
+        client.on('connect', () => {
+            document.getElementById('status').innerText = "🟢 Online";
+            document.getElementById('status').style.color = "green";
+        });
+
+        function check() {
+            let v = document.getElementById('code-in').value.trim();
+            if(v.toLowerCase() === "schule1") {
+                role = 't'; lobby = Math.floor(1000+Math.random()*9000).toString();
+                document.getElementById('display-code').innerText = lobby;
+                show('teacher-view');
+                new QRCode(document.getElementById("qrcode"), { text: window.location.href, width: 120, height: 120 });
+                client.subscribe("schulmon/" + lobby);
+            } else { lobby = v; show('name-view'); }
+        }
+
+        function join() { myName = document.getElementById('name-in').value; if(myName) { role = 's'; show('student-view'); send(); } }
+
+        function send() {
+            if(role !== 's') return;
+            client.publish("schulmon/" + lobby, JSON.stringify({
+                id: myId, n: myName, a: document.getElementById('app-in').value, w: document.getElementById('work-in').value, ts: Date.now()
+            }));
+        }
+
+        function show(id) {
+            ['login-view','name-view','student-view','teacher-view'].forEach(v => document.getElementById(v).style.display='none');
+            document.getElementById(id).style.display='block';
+        }
+
+        client.on('message', (t, m) => {
+            if(role === 't') { let d = JSON.parse(m.toString()); students[d.id] = d; draw(); }
+        });
+
+        function draw() {
+            const g = document.getElementById('grid'); g.innerHTML = '';
+            Object.keys(students).forEach(id => {
+                let s = students[id], diff = Math.floor((Date.now()-s.ts)/1000);
+                g.innerHTML += `<div class="st-card ${diff>15?'away':''}"><b>${s.n}</b><br><small>${s.a||'-'}</small><br>${s.w||''}</div>`;
+            });
+        }
+        setInterval(() => { if(role === 's' && lobby) send(); }, 5000);
+        setInterval(() => { if(role === 't') draw(); }, 1000);
+    </script>
+</body>
+</html>
